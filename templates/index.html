@@ -20,6 +20,7 @@
 	</div>
 </section>
 
+<div id="collection-results">
 {% if search or favorites_only or tag %}
 <div class="filter-bar">
 	{% if favorites_only %}
@@ -94,8 +95,6 @@
 	</div>
 </section>
 
-<script defer src="{{ url_for('static', filename='deck.js') }}"></script>
-
 <ul id="recipe-list">
 	{% for recipe in recipes %}
 	<li id="recipe-list-{{ recipe.id }}">
@@ -126,7 +125,7 @@
 {% endif %}
 
 {% if pagination.pages > 1 %}
-<nav class="pagination">
+<nav class="pagination" aria-label="Recipe pages">
 	{% if pagination.has_prev %}
 	<a
 		href="{{ url_for('home', page=pagination.prev_num, q=search if search else none, tag=tag if tag else none, favorites='1' if favorites_only else none) }}">&larr;
@@ -142,5 +141,24 @@
 	{% endif %}
 </nav>
 {% endif %}
+</div>
+
+<script type="module">
+	import { mountDeck } from {{ url_for('static', filename='deck.js')|tojson }};
+	import { mountPagination } from {{ url_for('static', filename='collection-pagination.js')|tojson }};
+	const results = document.getElementById("collection-results");
+	let disposeDeck = mountDeck();
+	mountPagination(results, async (url, signal) => {
+		const response = await fetch(url, { signal });
+		if (!response.ok) throw new Error("Collection unavailable");
+		const markup = new DOMParser().parseFromString(await response.text(), "text/html");
+		const replacement = markup.getElementById("collection-results");
+		if (!replacement) throw new Error("Collection missing");
+		if (signal.aborted) return;
+		disposeDeck();
+		results.replaceChildren(...replacement.childNodes);
+		disposeDeck = mountDeck();
+	});
+</script>
 
 {% endblock %}

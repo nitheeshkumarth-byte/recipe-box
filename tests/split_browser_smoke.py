@@ -167,6 +167,29 @@ try:
                     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
                     check_layout_parity(browser, f"http://127.0.0.1:{server.server_port}", url, recipe_path)
+                    with recipe_box.app.app_context():
+                        db.session.add_all([
+                            Recipe(title=f"Pagination fixture {index:02}", instructions="Serve.")
+                            for index in range(recipe_box.RECIPES_PER_PAGE * 2 + 1)
+                        ])
+                        db.session.commit()
+                    for frontend_origin in (f"http://127.0.0.1:{server.server_port}", url):
+                        page.goto(frontend_origin + "/?q=Pagination+fixture")
+                        page.get_by_role("button", name="List", exact=True).click()
+                        first = page.locator("#recipe-list li").first.inner_text()
+                        page.evaluate("window.paginationTest = true")
+                        pagination = page.get_by_role("navigation", name="Recipe pages")
+                        pagination.get_by_role("link", name="Next").click()
+                        pagination.get_by_text("Page 2 of 3").wait_for()
+                        assert page.locator("#recipe-list li").first.inner_text() != first
+                        assert page.get_by_role("button", name="List", exact=True).get_attribute("aria-pressed") == "true"
+                        pagination.get_by_role("link", name="Previous").click()
+                        pagination.get_by_text("Page 1 of 3").wait_for()
+                        assert page.locator("#recipe-list li").first.inner_text() == first
+                        page.go_back()
+                        pagination.get_by_text("Page 2 of 3").wait_for()
+                        assert page.evaluate("window.paginationTest === true")
+                        assert page.locator("#recipe-list").is_visible()
                     assert page.request.get(url + "/manifest.webmanifest").json()["display"] == "standalone"
                     page.evaluate("navigator.serviceWorker.ready")
                     page.reload()

@@ -103,41 +103,43 @@
     {% endif %}
 
     <script>
-        document.querySelectorAll(".delete-btn").forEach(button => {
-            button.addEventListener("click", async () => {
-                const recipeId = button.dataset.id;
+        document.addEventListener("click", async event => {
+            const button = event.target.closest(".delete-btn[data-url]");
+            if (!button) return;
+            const recipeId = button.dataset.id;
+            const list = button.closest("#recipe-list");
 
-                if (!confirm("Delete this recipe?")) return;
+            if (!confirm("Delete this recipe?")) return;
 
-                button.disabled = true;
-                try {
-                    const response = await fetch(button.dataset.url, {
-                        method: "POST", headers: csrfHeaders
-                    });
-                    if (!response.ok) throw new Error("Could not delete recipe.");
-                    if (document.getElementById("recipe-list").children.length === 1) {
-                        const url = new URL(window.location.href);
-                        const page = Number(url.searchParams.get("page")) || 1;
-                        if (page > 1) url.searchParams.set("page", page - 1);
-                        window.location.replace(url);
-                        return;
-                    }
-                    const el = document.getElementById(`recipe-${recipeId}`);
-                    if (el) el.remove();
-                    const listEl = document.getElementById(`recipe-list-${recipeId}`);
-                    if (listEl) listEl.remove();
-                    document.getElementById("recipe-list").dispatchEvent(new Event("recipe-removed"));
-                    const count = document.querySelector(".filter-count");
-                    if (count) {
-                        const total = Number(count.dataset.total) - 1;
-                        count.dataset.total = total;
-                        count.textContent = `${total} ${total === 1 ? "recipe" : "recipes"}`;
-                    }
-                } catch {
-                    button.disabled = false;
-                    alert("Something went wrong deleting that recipe.");
+            button.disabled = true;
+            try {
+                const response = await fetch(button.dataset.url, {
+                    method: "POST", headers: csrfHeaders
+                });
+                if (!response.ok) throw new Error("Could not delete recipe.");
+                if (!list?.isConnected) return;
+                if (list.children.length === 1) {
+                    const url = new URL(window.location.href);
+                    const page = Number(url.searchParams.get("page")) || 1;
+                    if (page > 1) url.searchParams.set("page", page - 1);
+                    window.location.replace(url);
+                    return;
                 }
-            });
+                const el = document.getElementById(`recipe-${recipeId}`);
+                if (el) el.remove();
+                const listEl = document.getElementById(`recipe-list-${recipeId}`);
+                if (listEl) listEl.remove();
+                list.dispatchEvent(new Event("recipe-removed"));
+                const count = document.querySelector(".filter-count");
+                if (count) {
+                    const total = Number(count.dataset.total) - 1;
+                    count.dataset.total = total;
+                    count.textContent = `${total} ${total === 1 ? "recipe" : "recipes"}`;
+                }
+            } catch {
+                button.disabled = false;
+                alert("Something went wrong deleting that recipe.");
+            }
         });
     </script>
 </body>

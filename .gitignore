@@ -21,6 +21,7 @@ venv/
 
 # Local recipe data and uploads
 /instance/
+/data/
 /static/uploads/
 
 # Logs

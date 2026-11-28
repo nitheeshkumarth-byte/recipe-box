@@ -97,6 +97,29 @@ class RecipeBoxTests(unittest.TestCase):
         }
         return self.client.post(path, data={**form, **changes}, headers=self.headers)
 
+    def test_search_bar_uses_search_module_and_refilters_results(self):
+        db.session.add_all([
+            Recipe(id=1, title="Tomato rice", instructions="Cook", is_favorite=True),
+            Recipe(id=2, title="Risotto", instructions="Cook", is_favorite=True),
+            Recipe(id=3, title="Other account", instructions="Cook", owner_id=OTHER, is_favorite=True),
+            Recipe(id=4, title="Pasta", instructions="Cook", is_favorite=False),
+        ])
+        db.session.commit()
+        with patch.dict(os.environ, {"RECIPE_SEARCH_ORIGIN": "http://127.0.0.1:8876"}), \
+                patch.object(recipe_box.requests, "post") as request:
+            request.return_value.json.return_value = {"ids": [4, 2, 1, 3], "filtered": False}
+            path = "/api/recipes?q=tomato&favorites=1"
+            response = self.client.get(path)
+            self.assertEqual([item["id"] for item in response.json["recipes"]], [1, 2])
+            request.assert_called_once()
+            self.assertEqual(request.call_args.args[0], "http://127.0.0.1:8876/api/recipe-search")
+            self.assertEqual(request.call_args.kwargs["json"], {"query": "tomato"})
+            self.assertIn(b"Risotto", self.client.get("/?q=tomato&favorites=1").data)
+            request.return_value.json.return_value = {"ids": [2], "filtered": True}
+            self.assertEqual([item["id"] for item in self.client.get(path).json["recipes"]], [2])
+            request.side_effect = recipe_box.requests.ConnectionError
+            self.assertEqual([item["id"] for item in self.client.get(path).json["recipes"]], [1])
+
     def test_photo_generation_validates_request_and_returns_an_unsaved_image(self):
         path = "/api/recipe/photo"
         photo = b"\x89PNG\r\n\x1a\nimage signature fixture"

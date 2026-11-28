@@ -4,8 +4,8 @@ export function escape(value) {
     return String(value ?? '').replace(/[&<>"']/g, character => escapeCharacters[character]);
 }
 
-export async function api(path, { method = 'GET', body } = {}) {
-    const response = await fetch(path, { method, body, headers: method === 'GET' ? {} : window.csrfHeaders });
+export async function api(path, { method = 'GET', body, signal } = {}) {
+    const response = await fetch(path, { method, body, signal, headers: method === 'GET' ? {} : window.csrfHeaders });
     const data = await response.json().catch(() => null);
     if (!response.ok || !data) {
         const error = new Error(data?.error || (response.status === 413 ? 'This upload is too large.' : 'Recipe Box could not complete this request.'));

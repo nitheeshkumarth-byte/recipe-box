@@ -23,7 +23,7 @@ To run an installed wheel in a different workspace, copy `.env.example` into tha
 
 To create the distribution, install the `build` utility and run `python -m build` from this checkout. `requirements.txt` is the source of the runtime dependency pins for both the wheel and the container.
 
-Open `http://127.0.0.1:8775/` for a test page with prefilled API inputs and sample queries. The demo seeds every field in the search registry across the synthetic records. SQLite handles records, exact counts, and FTS5 keyword search. ChromaDB stores MiniLM vectors and searches only the current versions of authorized records. Reciprocal rank fusion combines keyword and vector rankings. The worker checks the event journal every five seconds and reconciles state on changes, including side effects. It also reconciles every two minutes when the journal is quiet. SQLite commits keywords, references to Chroma vectors, and the journal checkpoint together.
+The API can serve a synthetic dataset for development. SQLite handles records, exact counts, and FTS5 keyword search. ChromaDB stores MiniLM vectors and searches current versions of authorized records. Reciprocal rank fusion combines keyword and vector rankings.
 
 The API loads `.env` from the working directory. Process environment variables override `.env` values. The first startup downloads MiniLM if the cache is empty.
 
@@ -52,8 +52,6 @@ The API loads `.env` from the working directory. Process environment variables o
 ```text
 api.py                              HTTP endpoints and service startup
 rag/                                Retrieval, ranking, guardrails, and conversation memory
-rag/static/                         Packaged browser test page
-integrations/recipe_box_searchbar.py Native Recipe Box search-bar launcher
 evals.py                            Workplace retrieval evaluations
 eval_recipe_search.py               Recipe Box ranking and exact-filter evaluations
 tests/                              Automated tests
@@ -142,30 +140,14 @@ Run retrieval evaluations with `.\.venv\Scripts\python.exe evals.py`. They use r
 
 ## Recipe Box integration
 
-Keep the Recipe Box checkout in `recipe-box/` and run its app separately. That checkout, imported records and photos, `.env`, and local indexes are excluded from the package and Docker build. Start another search instance from this project and point it at the running Recipe Box origin.
+Follow [Recipe Box search setup](RECIPE_BOX_SETUP.md) and use the search bar in Recipe Box. It calls `POST /api/recipe-search` on this API. The adapter reads the anonymous catalog and recipe details on startup and every five minutes. SQLite and Chroma files for this origin live separately under `data/recipe-box-*/`. If a refresh fails, the adapter retains the most recent complete catalog when available.
 
-```powershell
-.\.venv\Scripts\python.exe api.py --port 8776 --recipe-box-url http://127.0.0.1:8791
-```
-
-Open `http://127.0.0.1:8776/` to search recipe titles and ingredients through the same two search endpoints. The adapter reads the anonymous catalog and recipe details on startup and every five minutes. It does not use cookies or access signed-in recipe collections. SQLite and Chroma files for this origin live separately under `data/recipe-box-*/`. If a refresh fails, the adapter retains the most recent complete catalog when available.
-
-To connect the native Recipe Box search bar, install `recipe-box/requirements.txt` into Recipe Box's Python environment and run the launcher from this checkout. For the existing demo import, use the following command with that environment's Python.
-
-```powershell
-python integrations/recipe_box_searchbar.py --database data/recipe-box-import/recipes.sqlite3 --uploads data/recipe-box-import/uploads
-```
-
-Open `http://127.0.0.1:8791/` after both services are running. The launcher merges native literal and eligible hybrid matches for public queries, reapplies tag and favorites filters, and uses native literal search for signed-in users or when the adapter is unavailable. The imported SQLite database and photos are local copies. Keep the original `recipe-box/Db/` as the import source.
-
-Known ingredient and saved-tag filters run directly against indexed records. “Which recipe has cow meat?” checks for beef, “sweet options” checks saved dessert tags, and “recipes made with milk products” filters for dairy and highlights the matching ingredient on each result card. These queries skip the LLM.
+Known ingredient and saved-tag filters run directly against indexed records. “Which recipe has cow meat?” checks for beef, “sweet options” checks saved dessert tags, and “recipes made with milk products” filters for dairy. These queries skip the LLM.
 
 The demo uses Gemini 3.5 Flash-Lite for ambiguous queries. Set `RECIPE_QUERY_PROVIDER=gemini`, add a Google AI Studio key as `GEMINI_API_KEY` in `.env`, and restart the search adapter. Gemini receives redacted search text and returns a validated query rewrite or filter. The `groq` and `ollama` settings select their respective planners. With the provider off, a missing key, or a provider failure, search continues using local rules and hybrid retrieval. Groq-generated answers are a separate, optional API feature.
 
 `RECIPE_EMBEDDING_MODEL` defaults to `all-MiniLM-L6-v2`. To use another model, download `tokenizer.json` and `onnx/model.onnx` from the pinned [BGE Small revision](https://huggingface.co/BAAI/bge-small-en-v1.5/tree/01d3c3cd65ac9dc6bd0d702ed913366e7931097b) or [MiniLM L12 revision](https://huggingface.co/sentence-transformers/all-MiniLM-L12-v2/tree/93667e6491160302d2b5b0f81f159c7d1190ff49). Place both files directly under `data/models/bge-small-en-v1.5/` or `data/models/all-MiniLM-L12-v2/`, select that model name in `.env`, and restart the adapter. Each model builds a separate index.
 
 With all three models installed, run `python eval_recipe_search.py <path-to-catalog.sqlite3>` to compare ranking and exact filters against the Recipe Box demo snapshot.
-
-For a public follow-up, search for an ingredient, then search for “How many of those?” or “Which of those contain lemon?” on the same search bar. The launcher limits follow-ups to recipes from the immediately preceding results page that still pass the current access and filter rules. The **+** at the end of the search bar starts a new conversation and clears the current query. This uses local conversation memory and works without Groq.
 
 The Recipe Box worker checks the paginated public catalog and fetches each recipe's details. After a complete fetch it updates the snapshot, embeds new or changed chunks, and removes deleted recipes from search. Searchable fields include titles, ingredients, servings, tags, origin, and instructions. Records are split into non-overlapping chunks of up to 240 tokens. The demo's local BGE Small model produces 384-dimensional embeddings. SQLite FTS5 supplies keyword search, ChromaDB uses an HNSW cosine index for semantic search, and reciprocal rank fusion combines the rankings. The BGE index lives in `data/recipe-box-*/search-bge-small.sqlite3` and `data/recipe-box-*/search-bge-small.chroma/`.

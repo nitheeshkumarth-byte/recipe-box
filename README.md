@@ -119,9 +119,7 @@ Run the local regression checks with `python -m unittest discover -s tests -v`.
 
 ### Hybrid recipe search
 
-Install `requirements-recipe-search.txt` and set `RECIPE_HYBRID_SEARCH=1` to enable the ingredient-search pilot on the home page and `GET /api/recipes?q=...`. Existing literal matches appear first. Additional matches combine SQLite FTS5 BM25 and local MiniLM vectors from ChromaDB. Tag, favorites, and owner filters apply to both paths. The search bar returns recipe cards without an LLM call.
-
-Local Chroma data is stored under `instance/recipe-chroma`. The first search downloads MiniLM unless `RECIPE_MINILM_PATH` points to a directory with the extracted `onnx/` model. Use `RECIPE_CHROMA_URL` for a private, shared Chroma server when running multiple web workers. Each search reconciles the visible ingredient index with current recipes. If Chroma is unavailable, the app can still return literal and BM25 matches.
+The existing search bar uses the public catalog ranked by `search-module/api.py`. The same integration powers `GET /api/recipes?q=...`. Recipe Box reapplies its tag and favorites filters and uses its own literal search for signed-in collections or if the search service is unavailable. See [local search setup](search-module/RECIPE_BOX_SETUP.md).
 
 ## Chef chat and session memory
 

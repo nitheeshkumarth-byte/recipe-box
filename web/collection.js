@@ -1,4 +1,6 @@
 import { api, escape, photoMarkup } from './api.js';
+import { mountDeck } from '../static/deck.js';
+import { mountPagination } from '../static/collection-pagination.js';
 
 const desktopHero = new URL('../static/images/recipe-box-hero.webp', import.meta.url).href;
 const mobileHero = new URL('../static/images/recipe-box-hero-mobile.webp', import.meta.url).href;
@@ -33,8 +35,18 @@ export function prepareCollection(content) {
 }
 
 export async function renderCollection(results) {
-    const params = new URLSearchParams(location.search);
-    const { recipes, page, pages, total } = await api(`/api/recipes?${params}`);
+    let disposeDeck = await loadCollection(results, new URL(location.href));
+    mountPagination(results, async (url, signal) => {
+        const nextDeck = await loadCollection(results, url, signal, disposeDeck);
+        if (!signal.aborted) disposeDeck = nextDeck;
+    });
+}
+
+async function loadCollection(results, url, signal, disposeDeck) {
+    const params = url.searchParams;
+    const { recipes, page, pages, total } = await api(`/api/recipes?${params}`, { signal });
+    if (signal?.aborted) return;
+    disposeDeck?.();
     const favorites = params.get('favorites') === '1';
     const tag = params.get('tag');
     const filtered = Boolean(params.get('q') || favorites || tag);
@@ -55,7 +67,7 @@ export async function renderCollection(results) {
             ${page < pages ? `<a href="${escape(collectionLink(params, { page: page + 1 }))}">Next →</a>` : ''}
         </nav>` : ''}`;
     if (!recipes.length) return;
-    await import('../static/deck.js');
+    const dispose = mountDeck();
     const list = results.querySelector('#recipe-list');
     const status = results.querySelector('#recipe-list-status');
     list.addEventListener('click', async event => {
@@ -71,6 +83,7 @@ export async function renderCollection(results) {
             button.disabled = false;
         }
     });
+    return dispose;
 }
 
 function deckMarkup(recipes, params) {

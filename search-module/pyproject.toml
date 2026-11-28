@@ -20,6 +20,3 @@ include-package-data = false
 
 [tool.setuptools.dynamic]
 dependencies = {file = ["requirements.txt"]}
-
-[tool.setuptools.package-data]
-rag = ["static/*.html", "static/*.css", "static/*.js"]

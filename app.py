@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from urllib.parse import quote
 
 import boto3
+import requests
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from botocore.exceptions import BotoCoreError, ClientError
@@ -37,7 +38,6 @@ from chef_rag import answer_cooking_question, answer_question, is_cooking_questi
 from chef_vectors import register_vector_commands
 from recipe_access import audit, recipe_query, register_access_commands
 from recipe_auth import configure_auth, signed_in_user
-from recipe_catalog_search import ranked_ingredients
 from recipe_chat import answer_recipe_question
 from pwa import pwa_bp
 from shared_cache import CacheUnavailable, allow_ai_request, allow_guest_request
@@ -559,8 +559,7 @@ def recipe_collection():
     favorites_only = request.args.get("favorites") == "1"
     page = min(max(request.args.get("page", 1, type=int), 1), 2_147_483_647 // RECIPES_PER_PAGE)
 
-    visible = recipe_query()
-    query = visible
+    query = recipe_query()
     if tag:
         query = query.filter(Recipe.tags.any(Tag.name == tag))
     if favorites_only:
@@ -574,9 +573,11 @@ def recipe_collection():
             Recipe.tags.any(Tag.name.ilike(pattern)),
             Recipe.ingredient_lines.any(RecipeIngredient.name.ilike(pattern)),
         ))
-        if os.getenv("RECIPE_HYBRID_SEARCH") == "1" and len(search) <= 300:
-            pagination = hybrid_recipe_page(visible, query, literal, search, page)
-            return pagination, search, tag, favorites_only
+        origin = os.getenv("RECIPE_SEARCH_ORIGIN", "http://127.0.0.1:8876" if local_development else "").strip()
+        if origin and len(search) <= 300 and not g.get("recipe_user_id"):
+            pagination = search_module_page(origin, query, literal, search, page)
+            if pagination is not None:
+                return pagination, search, tag, favorites_only
         query = literal
 
     pagination = query.order_by(Recipe.id.desc()).paginate(
@@ -586,22 +587,27 @@ def recipe_collection():
     return pagination, search, tag, favorites_only
 
 
-def hybrid_recipe_page(visible, filtered, literal, search, page):
-    ingredients = {}
-    for recipe_id, ingredient in (visible.with_entities(Recipe.id, RecipeIngredient.name)
-                                  .join(Recipe.ingredient_lines).order_by(RecipeIngredient.id)):
-        ingredients.setdefault(str(recipe_id), []).append(ingredient)
-    documents = {key: "\n".join(names) for key, names in ingredients.items()}
-    eligible = {str(row.id) for row in filtered.with_entities(Recipe.id)}
-    scope = f"{db.engine.url}|{g.get('recipe_user_id') or 'public'}"
-    ranked = ranked_ingredients(
-        search, documents, eligible, path=Path(app.instance_path) / "recipe-chroma",
-        scope=scope, logger=app.logger,
-    )
-    exact = [str(row.id) for row in literal.with_entities(Recipe.id).order_by(Recipe.id.desc())]
-    ids = list(dict.fromkeys(exact + ranked))
+def search_module_page(origin, filtered, literal, search, page):
+    try:
+        response = requests.post(
+            f"{origin.rstrip('/')}/api/recipe-search", json={"query": search},
+            timeout=(1, 8), allow_redirects=False,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, dict) or not isinstance(payload.get("ids"), list):
+            return None
+    except (requests.RequestException, ValueError):
+        return None
+
+    ranked = [key for key in payload["ids"][:20] if type(key) is int and 0 < key <= 2_147_483_647]
+    eligible = {row.id for row in filtered.with_entities(Recipe.id).filter(Recipe.id.in_(ranked))}
+    exact = [] if payload.get("filtered") is True else [
+        row.id for row in literal.with_entities(Recipe.id).order_by(Recipe.id.desc())
+    ]
+    ids = list(dict.fromkeys(exact + [key for key in ranked if key in eligible]))
     start = (page - 1) * RECIPES_PER_PAGE
-    page_ids = [int(key) for key in ids[start:start + RECIPES_PER_PAGE]]
+    page_ids = ids[start:start + RECIPES_PER_PAGE]
     recipes = {recipe.id: recipe for recipe in filtered.filter(Recipe.id.in_(page_ids))} if page_ids else {}
     pages = math.ceil(len(ids) / RECIPES_PER_PAGE)
     return SimpleNamespace(

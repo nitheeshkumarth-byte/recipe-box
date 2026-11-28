@@ -2,13 +2,11 @@
 
 import argparse
 from contextlib import nullcontext
-from datetime import date, timedelta
+from datetime import date
 from hashlib import sha256
-from html import escape
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-from pathlib import Path
 from threading import Event, Lock, Thread
 from time import monotonic
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -22,15 +20,11 @@ from rag.guardrails import NO_EVIDENCE, ground_answer, prepare_excerpts
 from rag.minilm_l12 import BGESmall, MiniLML12
 from rag.recipe_box import RECIPE_ROLES, RecipeBoxSearch
 from rag.recipe_plan import RecipePlanner
-from rag.schema_registry import COLLECTIONS
 from rag.search import MiniLM, WorkplaceSearch
 
 
 OUTPUT_TTL = 300
 OUTPUT_LIMIT = 128
-STATIC = Path(__file__).with_name("rag") / "static"
-ASSETS = {"/": ("index.html", "text/html"), "/search.css": ("search.css", "text/css"),
-          "/search.js": ("search.js", "text/javascript")}
 
 
 class SearchServer(ThreadingHTTPServer):
@@ -78,11 +72,9 @@ class SearchServer(ThreadingHTTPServer):
 
 class Handler(BaseHTTPRequestHandler):
     def send_json(self, status, payload):
-        self.send_content(status, json.dumps(payload).encode(), "application/json")
-
-    def send_content(self, status, body, content_type):
+        body = json.dumps(payload).encode()
         self.send_response(status)
-        self.send_header("Content-Type", f"{content_type}; charset=utf-8")
+        self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -105,28 +97,6 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(403, {"error": "Use the local application address."})
             return
         target = urlsplit(self.path)
-        if target.path in ASSETS:
-            filename, content_type = ASSETS[target.path]
-            body = (STATIC / filename).read_bytes()
-            if target.path == "/":
-                visible = set().union(*(scope.collections for _, scope in self.server.roles.values()))
-                options = "".join(f'<option value="{escape(key)}">{escape(spec.label)}</option>'
-                                  for key, spec in COLLECTIONS.items() if key in visible)
-                roles = "".join(f'<option value="{key}" data-collections="{escape(" ".join(sorted(scope.collections)))}">'
-                                f'{escape(label)}</option>' for key, (label, scope) in self.server.roles.items())
-                body = body.replace(b"<!-- collections -->", options.encode())
-                body = body.replace(b"<!-- roles -->", roles.encode()).replace(
-                    b"__YESTERDAY__", (date.today() - timedelta(days=1)).isoformat().encode())
-                if self.server.recipe_box:
-                    body = (body.replace(b'<body>', b'<body class="recipe-box">')
-                            .replace(b"Workplace Search Demo", b"Recipe Box Search")
-                            .replace(b"WORKPLACE OPERATIONS / SEARCH DEMO", b"RECIPE BOX / LIVE CATALOG")
-                            .replace(b"Search the workplace", b"Search Recipe Box")
-                            .replace(b"Test searches and compare access across synthetic workplace roles.",
-                                     b"Find public recipes by title or ingredient.")
-                            .replace(b'value="Pending gate passes"', b'value="Chocolate and vanilla"'))
-            self.send_content(200, body, content_type)
-            return
         if target.path != "/api/output":
             self.send_json(404, {"error": "Endpoint not found."})
             return
@@ -136,7 +106,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local_request():
             self.send_json(403, {"error": "Use the local application address."})
             return
-        if urlsplit(self.path).path != "/api/input":
+        path = urlsplit(self.path).path
+        if path not in {"/api/input", "/api/recipe-search"}:
             self.send_json(404, {"error": "Endpoint not found."})
             return
         try:
@@ -150,7 +121,30 @@ class Handler(BaseHTTPRequestHandler):
         except (AttributeError, KeyError, TypeError, ValueError):
             self.send_json(400, {"error": "Enter a search query from 1 to 300 characters."})
             return
-        self.post_input(query, payload)
+        if path == "/api/recipe-search":
+            self.recipe_search(query)
+        else:
+            self.post_input(query, payload)
+
+    def recipe_search(self, query):
+        if not self.server.recipe_box:
+            self.send_json(404, {"error": "The Recipe Box catalog is not configured."})
+            return
+        if not self.server.ready.is_set():
+            self.send_json(503, {"error": "The search index is not ready yet."})
+            return
+        _, scope = self.server.roles["operator"]
+        try:
+            result = self.server.search.search(query, scope, limit=20)
+        except Exception as error:
+            print(f"Recipe search unavailable: {type(error).__name__}", flush=True)
+            self.send_json(503, {"error": "Search is temporarily unavailable."})
+            return
+        self.send_json(200, {
+            "ids": [row["id"] for row in result["results"] if row.get("collection") == "recipes"
+                    and type(row.get("id")) is int],
+            "filtered": bool(result.get("recipe_filter")),
+        })
 
     @property
     def cookie_name(self):

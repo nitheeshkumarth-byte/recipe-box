@@ -1,5 +1,9 @@
-(() => {
+let selectedView = "deck";
+try { selectedView = sessionStorage.getItem("recipe-box-view") || "deck"; } catch {}
+
+export function mountDeck() {
     const deck = document.getElementById("recipe-deck");
+    if (!deck) return () => {};
     const stack = document.getElementById("deck-stack");
     const list = document.getElementById("recipe-list");
     const viewControls = document.getElementById("recipe-view-controls");
@@ -9,6 +13,8 @@
     const position = document.getElementById("deck-position");
     const announcement = document.getElementById("deck-announcement");
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+    const listeners = new AbortController();
+    const { signal } = listeners;
 
     let cards = Array.from(stack.children);
     let index = 0;
@@ -39,6 +45,8 @@
     }
 
     function selectView(showDeck) {
+        selectedView = showDeck ? "deck" : "list";
+        try { sessionStorage.setItem("recipe-box-view", selectedView); } catch {}
         deck.hidden = !showDeck;
         list.hidden = showDeck;
         deckView.classList.toggle("active", showDeck);
@@ -70,6 +78,7 @@
             ], timing);
             await Promise.allSettled([slide.finished, rise.finished]);
         }
+        if (signal.aborted) return;
         const hadFocus = document.activeElement === outgoing;
         index = Math.max(0, cards.indexOf(incoming));
         renderDeck();
@@ -118,10 +127,10 @@
         drag.offset = offset;
         drag.card.style.setProperty("--drag-x", `${offset}px`);
         drag.card.style.setProperty("--drag-angle", `${rotation(offset)}deg`);
-    });
+    }, { signal });
 
-    window.addEventListener("pointerup", event => finishDrag(event, false));
-    window.addEventListener("pointercancel", event => finishDrag(event, true));
+    window.addEventListener("pointerup", event => finishDrag(event, false), { signal });
+    window.addEventListener("pointercancel", event => finishDrag(event, true), { signal });
     stack.addEventListener("lostpointercapture", event => finishDrag(event, true));
     stack.addEventListener("click", event => {
         if (event.detail && (suppressClick || animating)) {
@@ -149,6 +158,7 @@
     });
 
     renderDeck();
-    selectView(true);
+    selectView(selectedView !== "list");
     viewControls.hidden = false;
-})();
+    return () => listeners.abort();
+}
