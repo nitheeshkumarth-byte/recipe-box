@@ -57,7 +57,7 @@ class LocalLaunchTests(unittest.TestCase):
                     self.assertIn(b"Existing local recipe", response.data)
                 with app.app_context():
                     self.assertEqual(db.session.execute(text("SELECT version_num FROM alembic_version")).scalar_one(),
-                                     "9bc42f58b1ea")
+                                     "1d2ec4b615f8")
                     db.session.remove()
                     db.engine.dispose()
 
